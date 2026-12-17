@@ -147,7 +147,7 @@ uyg.post('/api/sor', ogr, sar(async (q, r) => {
   soruyor = true;
   try {
     const temiz = yapay.gizle(metin);
-    const son = s.mesaj.slice(-12); while (son.length && son[0].r !== 'o') son.shift();
+    const son = s.mesaj.slice(-8); while (son.length && son[0].r !== 'o') son.shift();
     const cevap = await yapay.sor(depo.d, konu, [...son, { r: 'o', t: temiz }]);
     s.mesaj.push({ r: 'o', t: temiz, z: Date.now() }, { r: 'a', t: cevap, z: Date.now() }); s.son = Date.now();
     if (!depo.d.sohbet.includes(s)) { depo.d.sohbet.push(s); if (depo.d.sohbet.length > 80) depo.d.sohbet.shift(); }
@@ -201,7 +201,7 @@ uyg.use((e, q, r, n) => { if (e.type === 'entity.parse.failed' || e.type === 'en
 
 const kapi = process.env.PORT || 3000;
 if (require.main === module) {
-  const s = uyg.listen(kapi, () => console.log(`Özel Öğretmen ${kapi} kapısında. Yapay zekâ: ${yapay.acik() ? 'açık' : 'kapalı'}, kayıt: ${depo.kalici ? 'MongoDB' : 'geçici'}`));
+  const s = uyg.listen(kapi, () => console.log(`Özel Öğretmen ${kapi} kapısında. Yapay zekâ: ${yapay.acik() ? yapay.saglayici() : 'kapalı'}, kayıt: ${depo.kalici ? 'MongoDB' : 'geçici'}`));
   depo.baglan();
   const kapat = async () => { s.close(); try { await depo.bitir(); } finally { process.exit(0); } };
   process.on('SIGTERM', kapat); process.on('SIGINT', kapat);

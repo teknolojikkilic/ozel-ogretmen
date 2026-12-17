@@ -35,4 +35,6 @@ for (const x of dersler) { // "okulda görmedik" ve "bilmiyorum"
 }
 { const d = bos(), t = motor.testBaslat(d, 'alistirma', { konu: 'f11' }); assert.equal(motor.testBaslat(d, 'alistirma', { konu: 'f11' }).id, t.id, 'yarım test devam etmeli'); assert.equal(motor.cevapla(d, t, 3, 0, 5), null); }
 const y = require('../yapay'); assert.equal(y.gizle('ara 0532 123 45 67 ya da a.b@c.com, 12345678901'), 'ara [gizlendi] ya da [gizlendi], [gizlendi]'); assert.equal(y.gizle('3 + 5 = 8, 1453 ve 125000'), '3 + 5 = 8, 1453 ve 125000');
+for (const t of ['Ölmek istiyorum', 'abim beni her gün dövüyor', 'Kendime zarar vermek istiyorum']) assert(y.tehlikeli(t), t);
+for (const t of ['Bu soru beni öldürdü :)', 'kesirleri nasıl bölerim', 'bana payda eşitlemeyi anlat', 'Malazgirt savaşında kim öldü']) assert(!y.tehlikeli(t), t);
 console.log('motor testleri geçti');

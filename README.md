@@ -19,9 +19,10 @@ Dersler: Matematik, Fen Bilimleri, Türkçe, Sosyal Bilgiler, İngilizce. Konu s
 | Ad | Ne işe yarar | Yoksa |
 |---|---|---|
 | `MONGODB_URI` | Kayıtları kalıcı tutar (`ozel-ogretmen` veritabanına yazar) | Sunucu uyuyunca kayıtlar silinir |
-| `ANTHROPIC_API_KEY` | "Öğretmene sor", kişiye özel anlatım, yeni soru üretimi | Bu üçü kapalı, gerisi çalışır |
-| `AI_GUNLUK_SINIR` | Günlük yapay zekâ çağrısı sınırı | 150 |
-| `AI_MODEL` | Kullanılacak model | `claude-haiku-5-5` |
+| `GROQ_API_KEY` | "Öğretmene sor", kişiye özel anlatım, yeni soru üretimi (ücretsiz, console.groq.com/keys) | Bu üçü kapalı, gerisi çalışır |
+| `ANTHROPIC_API_KEY` | Groq yerine Claude kullanmak istersen (ücretli). Groq anahtarı varsa o kullanılır | |
+| `AI_GUNLUK_SINIR` | Günlük yapay zekâ çağrısı sınırı | Groq 90, Claude 150 |
+| `AI_MODEL` | Kullanılacak model | Groq `openai/gpt-oss-120b` (dolunca `qwen/qwen3.8-27b`), Claude `claude-haiku-5-5` |
 | `YENI_VELI_SIFRESI` | Veli şifresi unutulursa geçici giriş şifresi | |
 
 ## Çalıştırma
@@ -46,6 +47,7 @@ npm test       # soruları ve öğretmen mantığını dener
 - Öğrencinin adı yapay zekâya gönderilmez. Telefon, e-posta ve kimlik numarası gönderilmeden silinir.
 - Yazışmaları veli görebilir, öğrenci de bunu bilir.
 - Yapay zekânın yazdığı soru, cevap anahtarını görmeyen ikinci bir kontrolde aynı cevabı vermezse gösterilmez.
+- Öğrenci tehlikede olduğunu yazarsa cevap yapay zekâya bırakılmaz; 112 ve ALO 183'ü içeren sabit destek mesajı gösterilir.
 - Gemini API kullanılmadı; kullanım şartları 18 yaş altına yönelik uygulamalara izin vermiyor.
 
 Yazı tipleri: Andika ve Playpen Sans (SIL Open Font License, `public/font/`).

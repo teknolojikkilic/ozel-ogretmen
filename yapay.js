@@ -1,45 +1,84 @@
-// Yapay zekâ bağlantısı (Claude). Anahtar yoksa site yine çalışır; sadece
-// "Öğretmene sor", ek açıklama ve yeni soru üretimi kapalı kalır.
+// Yapay zekâ bağlantısı. GROQ_API_KEY varsa Groq (ücretsiz), yoksa ANTHROPIC_API_KEY
+// varsa Claude kullanılır. İkisi de yoksa site yine çalışır; sadece "Öğretmene sor",
+// kişiye özel anlatım ve yeni soru üretimi kapalı kalır.
 const { konular } = require('./icerik');
 const motor = require('./motor');
 
-const ANAHTAR = () => (process.env.ANTHROPIC_API_KEY || '').trim();
-const MODEL = process.env.AI_MODEL || 'claude-haiku-5-5';
-const SINIR = Math.max(1, +process.env.AI_GUNLUK_SINIR || 150);
-const acik = () => !!ANAHTAR();
+const oku = (a) => (process.env[a] || '').trim();
+const saglayici = () => (oku('GROQ_API_KEY') ? 'groq' : oku('ANTHROPIC_API_KEY') ? 'claude' : null);
+const acik = () => !!saglayici();
+// Groq ücretsiz planda sınırlar model başına: dakikada 8 bin kelime parçası, günde 100 istek.
+// Bu yüzden biri dolunca öbürüne geçilir ve cevap uzunlukları küçük tutulur.
+const GROQ = { ana: () => oku('AI_MODEL') || 'openai/gpt-oss-120b', yedek: 'qwen/qwen3.8-27b' };
+const sinir = () => Math.max(1, +oku('AI_GUNLUK_SINIR') || (saglayici() === 'groq' ? 90 : 150));
 
 class YapayHata extends Error {}
 
 function kota(d) {
   const g = motor.gunAdi();
   if (d.ai.gun !== g) d.ai = { gun: g, n: 0 };
-  if (d.ai.n >= SINIR) throw new YapayHata('Bugünlük soru hakkı doldu. Yarın yine sorabilirsin; konu anlatımı ve testler açık.');
+  if (d.ai.n >= sinir()) throw new YapayHata('Bugünlük soru hakkı doldu. Yarın yine sorabilirsin; konu anlatımı ve testler açık.');
   d.ai.n++;
 }
-async function cagir(d, { sistem, mesajlar, sema, cok = 2000, caba = 'low' }) {
+async function iste(adres, basliklar, govde) {
+  try {
+    const r = await fetch(oku('AI_ADRES') || adres, { method: 'POST', headers: { 'content-type': 'application/json', ...basliklar }, body: JSON.stringify(govde), signal: AbortSignal.timeout(60000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) console.error('Yapay zekâ hatası', govde.model, r.status, (j.error && (j.error.code || j.error.type)) || '');
+    return { durum: r.status, tamam: r.ok, j };
+  } catch (e) { console.error('Yapay zekâya ulaşılamadı', govde.model, e.name); return { durum: 0, tamam: false, j: {} }; }
+}
+const HATA = {
+  anahtar: 'Yapay zekâ anahtarı geçersiz. Velinin Render ayarlarından kontrol etmesi gerekiyor.',
+  dolu: 'Öğretmen şu an çok yoğun ya da bugünlük ücretsiz hak doldu. Bir dakika sonra tekrar dene; olmazsa yarın sor.',
+  ulasim: 'Öğretmene şu an ulaşılamadı. Biraz sonra tekrar dene.'
+};
+
+async function groq({ sistem, mesajlar, sema, cok, caba, modeller }) {
+  let son = null;
+  for (const model of modeller || [...new Set([GROQ.ana(), GROQ.yedek])]) {
+    const govde = { model, max_completion_tokens: cok, messages: [{ role: 'system', content: sistem }, ...mesajlar], reasoning_effort: caba };
+    if (model.includes('gpt-oss')) govde.include_reasoning = false; else govde.reasoning_format = 'hidden';
+    if (sema) govde.response_format = { type: 'json_schema', json_schema: { name: 'cevap', strict: true, schema: sema } };
+    const r = await iste('https://api.groq.com/openai/v1/chat/completions', { authorization: `Bearer ${oku('GROQ_API_KEY')}` }, govde);
+    if (r.durum === 401 || r.durum === 403) throw new YapayHata(HATA.anahtar);
+    const c = r.tamam && r.j.choices && r.j.choices[0];
+    const metin = c && c.message && String(c.message.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    // Yarım kalan ya da boş cevabı gösterme, öbür modeli dene.
+    if (metin && c.finish_reason !== 'length') return metin;
+    son = r;
+  }
+  throw new YapayHata(son && son.durum === 0 ? HATA.ulasim : HATA.dolu);
+}
+async function claude({ sistem, mesajlar, sema, cok, caba }) {
+  const model = oku('AI_MODEL') || 'claude-haiku-5-5';
+  const govde = { model, max_tokens: cok * 2, system: sistem, messages: mesajlar, output_config: { effort: caba } };
+  if (sema) govde.output_config.format = { type: 'json_schema', schema: sema };
+  const r = await iste('https://api.anthropic.com/v1/messages', { 'x-api-key': oku('ANTHROPIC_API_KEY'), 'anthropic-version': '2023-06-01' }, govde);
+  if (r.durum === 401 || r.durum === 403) throw new YapayHata(HATA.anahtar);
+  if (r.durum === 400 && /credit|billing/i.test(JSON.stringify(r.j))) throw new YapayHata('Yapay zekâ hesabında bakiye kalmamış. Velinin yüklemesi gerekiyor.');
+  if (!r.tamam) throw new YapayHata(r.durum === 0 ? HATA.ulasim : HATA.dolu);
+  return (r.j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+}
+async function cagir(d, o) {
   if (!acik()) throw new YapayHata('Yapay zekâ henüz açılmadı.');
   kota(d);
-  const govde = { model: MODEL, max_tokens: cok, system: sistem, messages: mesajlar, output_config: {} };
-  if (/haiku-5|sonnet-5|opus-5|fable/.test(MODEL)) govde.output_config.effort = caba;
-  if (sema) govde.output_config.format = { type: 'json_schema', schema: sema };
-  if (!Object.keys(govde.output_config).length) delete govde.output_config;
-  let r;
-  try {
-    r = await fetch(process.env.AI_ADRES || 'https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': ANAHTAR(), 'anthropic-version': '2023-06-01' }, body: JSON.stringify(govde), signal: AbortSignal.timeout(60000) });
-  } catch { throw new YapayHata('Öğretmene şu an ulaşılamadı. Biraz sonra tekrar dene.'); }
-  if (!r.ok) {
-    const b = await r.json().catch(() => ({}));
-    console.error('Yapay zekâ hatası', r.status, b.error && b.error.type);
-    if (r.status === 401 || r.status === 403) throw new YapayHata('Yapay zekâ anahtarı geçersiz. Velinin Render ayarlarından kontrol etmesi gerekiyor.');
-    if (r.status === 400 && /credit|billing/i.test(JSON.stringify(b))) throw new YapayHata('Yapay zekâ hesabında bakiye kalmamış. Velinin yüklemesi gerekiyor.');
-    throw new YapayHata('Öğretmen şu an çok yoğun. Birkaç dakika sonra tekrar dene.');
-  }
-  const j = await r.json();
-  const metin = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+  const metin = await (saglayici() === 'groq' ? groq : claude)({ cok: 1500, caba: 'low', ...o });
   if (!metin) throw new YapayHata('Cevap alınamadı. Soruyu başka türlü yazmayı dene.');
-  if (!sema) return metin;
+  if (!o.sema) return metin;
   try { return JSON.parse(metin); } catch { throw new YapayHata('Cevap okunamadı. Tekrar dene.'); }
 }
+
+// Çocuk tehlikede olduğunu yazarsa cevap modele bırakılmaz, hep bu sabit yazı gelir.
+const TEHLIKE = /intihar|kendimi (öldür|as|kes)|kendime zarar|canıma kıy|ölmek isti|ölsem (daha )?iyi|yaşamak istemi|(beni|bana) (\S+ ){0,4}(dövüyor|vuruyor|dokunuyor|dokundu|taciz|tehdit ediyor|zarar veriyor)/;
+const tehlikeli = (t) => TEHLIKE.test(String(t).toLocaleLowerCase('tr'));
+const DESTEK = `Bunu yazman önemli, iyi ki söyledin. Şimdi dersi bırakalım.
+
+Ben bir yapay zekâyım, yanında olamam; ama bununla **yalnız kalmamalısın** ve bu **senin suçun değil**. Lütfen şimdi güvendiğin bir yetişkine git ve bana yazdığını ona da söyle: annen, baban, bir akraban, öğretmenin ya da okuldaki rehber öğretmenin. Evde anlatamıyorsan okulda anlatabilirsin.
+
+Şu an tehlikedeysen hemen **112**'yi ara. Konuşmak ve destek almak için **ALO 183**'ü de arayabilirsin.
+
+Şu anda yanında güvendiğin biri var mı?`;
 
 // Telefon, e-posta, kimlik no gibi bilgiler yapay zekâya hiç gitmez.
 const gizle = (s) => String(s)
@@ -72,36 +111,39 @@ function ogrenciOzeti(d, id) {
 const konuMetni = (k) => `Ders: ${k.dersAd}\nKonu: ${k.ad}\nKazanım: ${k.kazanim}\nTemel kural: ${k.kural}\nDers notu:\n${k.anlatim.map((a) => `${a.b}: ${a.m}`).join('\n')}`;
 
 async function sor(d, konuId, mesajlar) {
+  if (tehlikeli(mesajlar[mesajlar.length - 1].t)) return DESTEK;
   const k = konular[konuId];
   const sistem = `${KIMLIK}\n\n${BICIM}\nCevabın en fazla 120 sözcük olsun.${k ? `\n\nŞu an çalışılan konu aşağıda. Ders notu doğru kabul edilir.\n${konuMetni(k)}\n\n${ogrenciOzeti(d, konuId)}` : ''}`;
-  return cagir(d, { sistem, mesajlar: mesajlar.map((m) => ({ role: m.r === 'o' ? 'user' : 'assistant', content: m.r === 'o' ? gizle(m.t) : m.t })), cok: 3000 });
+  return cagir(d, { sistem, mesajlar: mesajlar.map((m) => ({ role: m.r === 'o' ? 'user' : 'assistant', content: m.r === 'o' ? gizle(m.t) : m.t })) });
 }
 async function anlat(d, konuId) {
   const k = konular[konuId];
   const sistem = `${KIMLIK}\n\n${BICIM}`;
   const istek = `${konuMetni(k)}\n\nDaha önce verilen benzetme: ${k.baska}\n\n${ogrenciOzeti(d, konuId)}\n\nBu konuyu öğrenciye, ders notundan ve önceki benzetmeden FARKLI bir yolla yeniden anlat. Varsa yanılgılarının tam üstüne git: yanlışın neden yanlış olduğunu küçük bir örnekle göster. Sonunda baştan sona çözülmüş bir örnek ver. En fazla 220 sözcük. Soru sorma, sadece anlat.`;
-  return cagir(d, { sistem, mesajlar: [{ role: 'user', content: istek }], cok: 4000, caba: 'medium' });
+  return cagir(d, { sistem, mesajlar: [{ role: 'user', content: istek }], cok: 3000, caba: 'medium' });
 }
 
 const SORU_SEMA = { type: 'object', additionalProperties: false, required: ['sorular'], properties: { sorular: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['zorluk', 'soru', 'dogru', 'yanlislar', 'aciklama'], properties: { zorluk: { type: 'integer', enum: [1, 2, 3] }, soru: { type: 'string' }, dogru: { type: 'string' }, yanlislar: { type: 'array', items: { type: 'string' } }, aciklama: { type: 'string' } } } } } };
 const COZUM_SEMA = { type: 'object', additionalProperties: false, required: ['cevaplar'], properties: { cevaplar: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['no', 'secenek', 'sorunlu'], properties: { no: { type: 'integer' }, secenek: { type: 'string', enum: ['A', 'B', 'C', 'D'] }, sorunlu: { type: 'boolean' } } } } } };
 const uretiliyor = new Set();
 
-// Yeni sorular üretir; ikinci bir çağrı cevap anahtarını görmeden çözer.
+// Yeni sorular üretir; başka bir model cevap anahtarını görmeden çözer.
 // Anahtarla uyuşmayan ya da belirsiz bulunan soru öğrenciye hiç gösterilmez.
 async function soruUret(d, konuId) {
   const k = konular[konuId];
-  if (!acik() || uretiliyor.has(konuId) || (d.yapay[konuId] || []).length >= 40) return 0;
+  // Günlük hakkın çoğu çocuğun sorularına kalsın.
+  const bugunku = d.ai.gun === motor.gunAdi() ? d.ai.n : 0;
+  if (!acik() || uretiliyor.size || bugunku > sinir() / 3 || (d.yapay[konuId] || []).length >= 40) return 0;
   uretiliyor.add(konuId);
   try {
     const eski = [...k.sorular.map((q) => q[1]), ...(d.yapay[konuId] || []).map((q) => q.s)].map((s) => `- ${s.slice(0, 110).replace(/\n/g, ' ')}`).join('\n');
-    const uret = await cagir(d, { sistem: `Millî Eğitim Bakanlığının güncel 6. sınıf programına uygun, çoktan seçmeli soru yazan titiz bir ölçme uzmanısın. ${BICIM}`, sema: SORU_SEMA, cok: 8000, caba: 'medium', mesajlar: [{ role: 'user', content: `${konuMetni(k)}\n\nBu konudan 6 yeni soru yaz: 2 kolay (1), 2 orta (2), 2 zor (3).\n- Her soruda tek ve tartışmasız bir doğru cevap, tam 3 yanlış seçenek olsun. Yanlışlar öğrencinin yapabileceği gerçek hatalardan gelsin.\n- Seçenekler benzer uzunlukta olsun. "Hepsi" ve "hiçbiri" kullanma. Seçenek harfi yazma.\n- Altı çizili sözcüğü [[böyle]] yaz. Görsel gerektiren soru yazma.\n- Yalnızca kesin bildiğin bilgileri kullan. Gerçek kişilerden alıntı uydurma.\n- Açıklama 1-2 cümle olsun ve neden doğru olduğunu söylesin.\n\nBunların benzerini yazma:\n${eski}` }] });
+    const uret = await cagir(d, { sistem: `Millî Eğitim Bakanlığının güncel 6. sınıf programına uygun, çoktan seçmeli soru yazan titiz bir ölçme uzmanısın. ${BICIM}`, sema: SORU_SEMA, cok: 4500, modeller: [GROQ.ana()], mesajlar: [{ role: 'user', content: `${konuMetni(k)}\n\nBu konudan 6 yeni soru yaz: 2 kolay (1), 2 orta (2), 2 zor (3).\n- Her soruda tek ve tartışmasız bir doğru cevap, tam 3 yanlış seçenek olsun. Yanlışlar öğrencinin yapabileceği gerçek hatalardan gelsin.\n- Seçenekler benzer uzunlukta olsun. "Hepsi" ve "hiçbiri" kullanma. Seçenek harfi yazma.\n- Altı çizili sözcüğü [[böyle]] yaz. Görsel gerektiren soru yazma.\n- Yalnızca kesin bildiğin bilgileri kullan. Gerçek kişilerden alıntı uydurma.\n- Açıklama 1-2 cümle olsun ve neden doğru olduğunu söylesin.\n\nBunların benzerini yazma:\n${eski}` }] });
     const aday = (uret.sorular || []).filter((q) => q.soru && q.yanlislar && q.yanlislar.length === 3 && new Set([q.dogru, ...q.yanlislar].map((x) => x.trim())).size === 4).map((q) => { const s = require('./icerik/uretec').karistir([q.dogru, ...q.yanlislar]); return { q, s, d: 'ABCD'[s.indexOf(q.dogru)] }; });
     if (!aday.length) return 0;
-    const coz = await cagir(d, { sistem: 'Soruları bağımsız olarak çözen dikkatli bir öğretmensin. Her soruyu kendin çöz. Birden fazla doğru seçenek varsa, hiç doğru yoksa, bilgi yanlışsa ya da soru 6. sınıf için uygun değilse "sorunlu" alanını true yap.', sema: COZUM_SEMA, cok: 8000, caba: 'medium', mesajlar: [{ role: 'user', content: aday.map((a, i) => `Soru ${i + 1}: ${a.q.soru}\n${a.s.map((x, j) => `${'ABCD'[j]}) ${x}`).join('\n')}`).join('\n\n') }] });
+    const coz = await cagir(d, { sistem: 'Soruları bağımsız olarak çözen dikkatli bir öğretmensin. Her soruyu kendin çöz. Birden fazla doğru seçenek varsa, hiç doğru yoksa, bilgi yanlışsa ya da soru 6. sınıf için uygun değilse "sorunlu" alanını true yap.', sema: COZUM_SEMA, cok: 4500, caba: 'medium', modeller: [GROQ.ana() === GROQ.yedek ? 'openai/gpt-oss-120b' : GROQ.yedek], mesajlar: [{ role: 'user', content: aday.map((a, i) => `Soru ${i + 1}: ${a.q.soru}\n${a.s.map((x, j) => `${'ABCD'[j]}) ${x}`).join('\n')}`).join('\n\n') }] });
     const iyi = aday.filter((a, i) => { const c = (coz.cevaplar || []).find((x) => x.no === i + 1); return c && !c.sorunlu && c.secenek === a.d; }).map((a) => ({ z: a.q.zorluk, s: a.q.soru.slice(0, 1200), sik: [a.q.dogru, ...a.q.yanlislar].map((x) => x.slice(0, 200)), a: a.q.aciklama.slice(0, 600) }));
     d.yapay[konuId] = [...(d.yapay[konuId] || []), ...iyi];
     return iyi.length;
   } catch (e) { if (!(e instanceof YapayHata)) console.error('Soru üretimi', e.message); return 0; } finally { uretiliyor.delete(konuId); }
 }
-module.exports = { acik, sor, anlat, soruUret, gizle, YapayHata, MODEL };
+module.exports = { acik, saglayici, sor, anlat, soruUret, gizle, tehlikeli, YapayHata };
