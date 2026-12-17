@@ -1,7 +1,7 @@
 // Yapay zekâ bağlantısı. GROQ_API_KEY varsa Groq (ücretsiz), yoksa ANTHROPIC_API_KEY
 // varsa Claude kullanılır. İkisi de yoksa site yine çalışır; sadece "Öğretmene sor",
 // kişiye özel anlatım ve yeni soru üretimi kapalı kalır.
-const { konular } = require('./icerik');
+const { konular, plan } = require('./icerik');
 const motor = require('./motor');
 
 const oku = (a) => (process.env[a] || '').trim();
@@ -87,11 +87,11 @@ const gizle = (s) => String(s)
   .replace(/(?<!\d)\d{11}(?!\d)/g, '[gizlendi]');
 
 const BICIM = `Biçim: kısa paragraflar. Kalın için **böyle** yaz. Kesirleri {3/4} biçiminde, tam sayılı kesri 2{1/4} biçiminde yaz. LaTeX, tablo, başlık işareti (#) ve emoji kullanma. Ondalıkta virgül, çarpmada ×, bölmede : kullan.`;
-const KIMLIK = `Sen Türkiye'de 6. sınıfa giden bir öğrenciye ders çalıştıran yapay zekâ destekli bir öğretmensin. Öğrenci 11-12 yaşında bir çocuk.
+const kimlik = (s) => `Sen Türkiye'de ${s}. sınıfa giden bir öğrenciye ders çalıştıran yapay zekâ destekli bir öğretmensin. Öğrenci ${s + 5}-${s + 6} yaşında bir çocuk.
 
 Nasıl öğretirsin:
 - Türkçe konuş (İngilizce dersinde örnekler İngilizce, açıklama Türkçe). Sakin, sıcak ve net ol; cümlelerin kısa olsun.
-- Millî Eğitim Bakanlığının güncel 6. sınıf programının düzeyinde kal.
+- Millî Eğitim Bakanlığının güncel ${s}. sınıf programının düzeyinde kal.
 - Cevabı hemen verme. Önce nerede takıldığını anla, bir ipucu ver, bir sonraki adımı ona sor. İki kez denediyse ya da "çözemedim" diyorsa çözümü adım adım göster, sonra benzer bir soruyu ona sor.
 - Ödevini ya da sınavını onun yerine yapma; yapmasına yardım et.
 - Doğruyu söyle. Yanlışsa kırmadan "burası olmamış" de ve nedenini göster. Boş övgü yapma, çabasını ve doğru adımını söyle.
@@ -113,12 +113,12 @@ const konuMetni = (k) => `Ders: ${k.dersAd}\nKonu: ${k.ad}\nKazanım: ${k.kazani
 async function sor(d, konuId, mesajlar) {
   if (tehlikeli(mesajlar[mesajlar.length - 1].t)) return DESTEK;
   const k = konular[konuId];
-  const sistem = `${KIMLIK}\n\n${BICIM}\nCevabın en fazla 120 sözcük olsun.${k ? `\n\nŞu an çalışılan konu aşağıda. Ders notu doğru kabul edilir.\n${konuMetni(k)}\n\n${ogrenciOzeti(d, konuId)}` : ''}`;
+  const sistem = `${kimlik(motor.sinifi(d))}\n\n${BICIM}\nCevabın en fazla 120 sözcük olsun.${k ? `\n\nŞu an çalışılan konu aşağıda. Ders notu doğru kabul edilir.\n${konuMetni(k)}\n\n${ogrenciOzeti(d, konuId)}` : ''}`;
   return cagir(d, { sistem, mesajlar: mesajlar.map((m) => ({ role: m.r === 'o' ? 'user' : 'assistant', content: m.r === 'o' ? gizle(m.t) : m.t })) });
 }
 async function anlat(d, konuId) {
   const k = konular[konuId];
-  const sistem = `${KIMLIK}\n\n${BICIM}`;
+  const sistem = `${kimlik(motor.sinifi(d))}\n\n${BICIM}`;
   const istek = `${konuMetni(k)}\n\nDaha önce verilen benzetme: ${k.baska}\n\n${ogrenciOzeti(d, konuId)}\n\nBu konuyu öğrenciye, ders notundan ve önceki benzetmeden FARKLI bir yolla yeniden anlat. Varsa yanılgılarının tam üstüne git: yanlışın neden yanlış olduğunu küçük bir örnekle göster. Sonunda baştan sona çözülmüş bir örnek ver. En fazla 220 sözcük. Soru sorma, sadece anlat.`;
   return cagir(d, { sistem, mesajlar: [{ role: 'user', content: istek }], cok: 3000, caba: 'medium' });
 }
@@ -130,17 +130,17 @@ const uretiliyor = new Set();
 // Yeni sorular üretir; başka bir model cevap anahtarını görmeden çözer.
 // Anahtarla uyuşmayan ya da belirsiz bulunan soru öğrenciye hiç gösterilmez.
 async function soruUret(d, konuId) {
-  const k = konular[konuId];
+  const k = konular[konuId], s = motor.sinifi(d), sinif = plan[s][konuId] ? s : k.sinif;
   // Günlük hakkın çoğu çocuğun sorularına kalsın.
   const bugunku = d.ai.gun === motor.gunAdi() ? d.ai.n : 0;
   if (!acik() || uretiliyor.size || bugunku > sinir() / 3 || (d.yapay[konuId] || []).length >= 40) return 0;
   uretiliyor.add(konuId);
   try {
     const eski = [...k.sorular.map((q) => q[1]), ...(d.yapay[konuId] || []).map((q) => q.s)].map((s) => `- ${s.slice(0, 110).replace(/\n/g, ' ')}`).join('\n');
-    const uret = await cagir(d, { sistem: `Millî Eğitim Bakanlığının güncel 6. sınıf programına uygun, çoktan seçmeli soru yazan titiz bir ölçme uzmanısın. ${BICIM}`, sema: SORU_SEMA, cok: 4500, modeller: [GROQ.ana()], mesajlar: [{ role: 'user', content: `${konuMetni(k)}\n\nBu konudan 6 yeni soru yaz: 2 kolay (1), 2 orta (2), 2 zor (3).\n- Her soruda tek ve tartışmasız bir doğru cevap, tam 3 yanlış seçenek olsun. Yanlışlar öğrencinin yapabileceği gerçek hatalardan gelsin.\n- Seçenekler benzer uzunlukta olsun. "Hepsi" ve "hiçbiri" kullanma. Seçenek harfi yazma.\n- Altı çizili sözcüğü [[böyle]] yaz. Görsel gerektiren soru yazma.\n- Yalnızca kesin bildiğin bilgileri kullan. Gerçek kişilerden alıntı uydurma.\n- Açıklama 1-2 cümle olsun ve neden doğru olduğunu söylesin.\n\nBunların benzerini yazma:\n${eski}` }] });
-    const aday = (uret.sorular || []).filter((q) => q.soru && q.yanlislar && q.yanlislar.length === 3 && new Set([q.dogru, ...q.yanlislar].map((x) => x.trim())).size === 4).map((q) => { const s = require('./icerik/uretec').karistir([q.dogru, ...q.yanlislar]); return { q, s, d: 'ABCD'[s.indexOf(q.dogru)] }; });
+    const uret = await cagir(d, { sistem: `Millî Eğitim Bakanlığının güncel ${sinif}. sınıf programına uygun, çoktan seçmeli soru yazan titiz bir ölçme uzmanısın. ${BICIM}`, sema: SORU_SEMA, cok: 4500, modeller: [GROQ.ana()], mesajlar: [{ role: 'user', content: `${konuMetni(k)}\n\nBu konudan 6 yeni soru yaz: 2 kolay (1), 2 orta (2), 2 zor (3).\n- Her soruda tek ve tartışmasız bir doğru cevap, tam 3 yanlış seçenek olsun. Yanlışlar öğrencinin yapabileceği gerçek hatalardan gelsin.\n- Seçenekler benzer uzunlukta olsun. "Hepsi" ve "hiçbiri" kullanma. Seçenek harfi yazma.\n- Altı çizili sözcüğü [[böyle]] yaz. Görsel gerektiren soru yazma.\n- Yalnızca kesin bildiğin bilgileri kullan. Gerçek kişilerden alıntı uydurma.\n- Açıklama 1-2 cümle olsun ve neden doğru olduğunu söylesin.\n\nBunların benzerini yazma:\n${eski}` }] });
+    const aday = (uret.sorular || []).filter((q) => q.soru && q.yanlislar && q.yanlislar.length === 3 && new Set([q.dogru, ...q.yanlislar].map((x) => x.trim())).size === 4).map((q) => { const l = require('./icerik/uretec').karistir([q.dogru, ...q.yanlislar]); return { q, s: l, d: 'ABCD'[l.indexOf(q.dogru)] }; });
     if (!aday.length) return 0;
-    const coz = await cagir(d, { sistem: 'Soruları bağımsız olarak çözen dikkatli bir öğretmensin. Her soruyu kendin çöz. Birden fazla doğru seçenek varsa, hiç doğru yoksa, bilgi yanlışsa ya da soru 6. sınıf için uygun değilse "sorunlu" alanını true yap.', sema: COZUM_SEMA, cok: 4500, caba: 'medium', modeller: [GROQ.ana() === GROQ.yedek ? 'openai/gpt-oss-120b' : GROQ.yedek], mesajlar: [{ role: 'user', content: aday.map((a, i) => `Soru ${i + 1}: ${a.q.soru}\n${a.s.map((x, j) => `${'ABCD'[j]}) ${x}`).join('\n')}`).join('\n\n') }] });
+    const coz = await cagir(d, { sistem: `Soruları bağımsız olarak çözen dikkatli bir öğretmensin. Her soruyu kendin çöz. Birden fazla doğru seçenek varsa, hiç doğru yoksa, bilgi yanlışsa ya da soru ${sinif}. sınıf için uygun değilse "sorunlu" alanını true yap.`, sema: COZUM_SEMA, cok: 4500, caba: 'medium', modeller: [GROQ.ana() === GROQ.yedek ? 'openai/gpt-oss-120b' : GROQ.yedek], mesajlar: [{ role: 'user', content: aday.map((a, i) => `Soru ${i + 1}: ${a.q.soru}\n${a.s.map((x, j) => `${'ABCD'[j]}) ${x}`).join('\n')}`).join('\n\n') }] });
     const iyi = aday.filter((a, i) => { const c = (coz.cevaplar || []).find((x) => x.no === i + 1); return c && !c.sorunlu && c.secenek === a.d; }).map((a) => ({ z: a.q.zorluk, s: a.q.soru.slice(0, 1200), sik: [a.q.dogru, ...a.q.yanlislar].map((x) => x.slice(0, 200)), a: a.q.aciklama.slice(0, 600) }));
     d.yapay[konuId] = [...(d.yapay[konuId] || []), ...iyi];
     return iyi.length;

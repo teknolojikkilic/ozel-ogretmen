@@ -1,5 +1,5 @@
 // Öğretmenin "aklı": seviye tespiti, soru seçimi, eksik analizi, kazanım, ödev ve tekrar planı.
-const { dersler, konular } = require('./icerik');
+const { konular, siniflar, plan } = require('./icerik');
 const { karistir, sec } = require('./icerik/uretec');
 const crypto = require('crypto');
 
@@ -18,13 +18,26 @@ function kd(d, id) { // konunun öğrenci durumu
 const bak = (d, id) => d.konu[id] || { m: 0, n: 0, dogru: 0, kazanildi: false, okul: null, ders: false, son: 0, tekrar: null, gorulen: [], neden: null, deneme: 0 };
 const seviye = (k) => (k.kazanildi ? 'kazanildi' : k.n === 0 ? 'bilinmiyor' : k.m < 0.45 ? 'eksik' : 'gelisiyor');
 
+// Öğrencinin sınıfı ve o sınıfın dersleri. Sınıf sorulmadan önce açılmış kayıtlar 6. sınıftır.
+const sinifi = (d) => (d.ayar && siniflar[d.ayar.sinif] ? d.ayar.sinif : 6);
+const dersleri = (d) => siniflar[sinifi(d)];
+const uygun = (d, id) => !!plan[sinifi(d)][id] || konular[id].sinif < sinifi(d); // bu yılın ya da önceki yılların konusu
+const tespitAdi = (sinif, ders) => (sinif === 6 ? ders : `${sinif}-${ders}`);
+const tespitVar = (d, ders) => !!d.tespit[tespitAdi(sinifi(d), ders)];
+function sinifDegistir(d, yeni) {
+  const eski = sinifi(d); d.ayar = { ...d.ayar, sinif: yeni };
+  // Sınıf büyüyünce geçen yıl "işlenmedi" denen konular artık işlenmiş sayılır. Kazanılanlar ve eksikler aynen kalır.
+  if (yeni > eski) for (const [id, k] of Object.entries(d.konu)) if (konular[id] && konular[id].sinif < yeni && k.okul === false) k.okul = null;
+}
+
 const SIRA = [9, 10, 11, 12, 1, 2, 3, 4, 5, 6];
 function okulda(d, id, t = Date.now()) {
   const o = bak(d, id).okul;
   if (o !== null && o !== undefined) return o;
+  const yer = plan[sinifi(d)][id]; if (!yer) return uygun(d, id);
   const [, ay, gun] = gunAdi(t).split('-').map(Number);
   if (ay === 7 || ay === 8) return true;
-  const i = SIRA.indexOf(ay), j = SIRA.indexOf(konular[id].ay);
+  const i = SIRA.indexOf(ay), j = SIRA.indexOf(yer.ay);
   return j < i || (j === i && gun >= 15);
 }
 
@@ -47,28 +60,32 @@ function soruSec(d, id, z, yasak = new Set()) {
   }
   return null;
 }
-const tazeSayisi = (d, id) => { const g = new Set(bak(d, id).gorulen); return konular[id].uret.length ? 99 : [...konular[id].sorular.map((q) => q[1]), ...(d.yapay[id] || []).map((q) => q.s)].filter((s) => !g.has(ozet(s))).length; };
+const tazeSayisi = (d, id) => { const g = new Set(bak(d, id).gorulen); const u = konular[id].uret.length; return u > 2 ? 99 : u + [...konular[id].sorular.map((q) => q[1]), ...(d.yapay[id] || []).map((q) => q.s)].filter((s) => !g.has(ozet(s))).length; };
 
 /* ---------- test akışı ---------- */
 function testBaslat(d, tur, o = {}) {
-  const acik = Object.values(d.test).find((t) => !t.bitti && t.tur === tur && (t.ders || null) === (o.ders || null) && (t.konu || null) === (o.konu || null) && (t.odev || null) === (o.odev || null));
+  const acik = Object.values(d.test).find((t) => !t.bitti && t.tur === tur && (tur !== 'tespit' || (t.sinif || 6) === sinifi(d)) && (t.ders || null) === (o.ders || null) && (t.konu || null) === (o.konu || null) && (t.odev || null) === (o.odev || null));
   if (acik) return acik;
-  let plan = [];
+  let sorulacak = [];
   if (tur === 'tespit') {
-    const ders = dersler.find((x) => x.id === o.ders); if (!ders) throw new Error('Ders bulunamadı');
+    const ders = dersleri(d).find((x) => x.id === o.ders); if (!ders) throw new Error('Ders bulunamadı');
     const l = ders.birimler.flatMap((b) => b.konu).filter((id) => okulda(d, id));
     if (!l.length) throw new Error('Önce okulda işlenen konuları seçin');
-    plan = [...l.map((konu) => ({ konu, tur: 1 })), ...l.map((konu) => ({ konu, tur: 2 }))];
-  } else if (tur === 'alistirma') plan = Array.from({ length: 6 }, () => ({ konu: o.konu }));
-  else if (tur === 'kazanim') plan = [1, 2, 2, 3, 3].map((z) => ({ konu: o.konu, z }));
-  else if (tur === 'tekrar') plan = tekrarKonulari(d).slice(0, 3).flatMap((konu) => [2, 2, 3].map((z) => ({ konu, z })));
+    sorulacak = [...l.map((konu) => ({ konu, tur: 1 })), ...l.map((konu) => ({ konu, tur: 2 }))];
+  } else if (tur === 'alistirma') {
+    // Yazılı sorusu az olan konuda alıştırma kısa tutulur ki kazanım testine yeni soru kalsın.
+    if (!konular[o.konu]) throw new Error('Konu bulunamadı');
+    sorulacak = Array.from({ length: tazeSayisi(d, o.konu) >= 11 ? 6 : 4 }, () => ({ konu: o.konu }));
+  }
+  else if (tur === 'kazanim') sorulacak = [1, 2, 2, 3, 3].map((z) => ({ konu: o.konu, z }));
+  else if (tur === 'tekrar') sorulacak = tekrarKonulari(d).slice(0, 3).flatMap((konu) => [2, 2, 3].map((z) => ({ konu, z })));
   else if (tur === 'odev') {
     const v = d.odev.find((x) => x.id === o.odev); if (!v) throw new Error('Ödev bulunamadı');
-    plan = Array.from({ length: v.adet }, (_, i) => ({ konu: v.konular[i % v.konular.length], z: [1, 2, 2, 3][Math.floor(i / v.konular.length) % 4] }));
+    sorulacak = Array.from({ length: v.adet }, (_, i) => ({ konu: v.konular[i % v.konular.length], z: [1, 2, 2, 3][Math.floor(i / v.konular.length) % 4] }));
   }
-  if (!plan.length) throw new Error('Bu test için soru bulunamadı');
-  if (plan.some((p) => !konular[p.konu])) throw new Error('Konu bulunamadı');
-  const t = { id: kimlik(), tur, ders: o.ders || null, konu: o.konu || null, odev: o.odev || null, plan, sorular: [], cevap: [], bas: Date.now(), bitti: null, sonuc: null };
+  if (!sorulacak.length) throw new Error('Bu test için soru bulunamadı');
+  if (sorulacak.some((p) => !konular[p.konu])) throw new Error('Konu bulunamadı');
+  const t = { id: kimlik(), tur, sinif: sinifi(d), ders: o.ders || null, konu: o.konu || null, odev: o.odev || null, plan: sorulacak, sorular: [], cevap: [], bas: Date.now(), bitti: null, sonuc: null };
   d.test[t.id] = t;
   siradaki(d, t);
   return t;
@@ -143,7 +160,7 @@ function bitir(d, t) {
       k.tekrar = k.kazanildi ? { t: Date.now() + 7 * GUN, adim: 1 } : null;
       k.neden = a && b ? 'Seviye tespitinde orta ve zor soru doğru çözüldü' : a ? 'Orta soru çözüldü, zor soruda takılma var' : b ? 'Kolay soru çözüldü, orta soruda takılma var' : 'Seviye tespitinde iki soru da çözülemedi';
     });
-    d.tespit[t.ders] = { t: Date.now() };
+    d.tespit[tespitAdi(t.sinif || 6, t.ders)] = { t: Date.now() };
   }
   if (t.tur === 'kazanim') {
     const k = kd(d, t.konu); s.gecti = dogru >= 4;
@@ -169,7 +186,7 @@ function bitir(d, t) {
 }
 
 /* ---------- plan, ödev, rapor ---------- */
-const tekrarKonulari = (d, t = Date.now()) => Object.keys(d.konu).filter((id) => konular[id] && d.konu[id].kazanildi && d.konu[id].tekrar && d.konu[id].tekrar.t <= t).sort((a, b) => d.konu[a].tekrar.t - d.konu[b].tekrar.t);
+const tekrarKonulari = (d, t = Date.now()) => Object.keys(d.konu).filter((id) => konular[id] && uygun(d, id) && d.konu[id].kazanildi && d.konu[id].tekrar && d.konu[id].tekrar.t <= t).sort((a, b) => d.konu[a].tekrar.t - d.konu[b].tekrar.t);
 function odevVer(d, o) {
   const v = { id: kimlik(), konular: o.konular, adet: o.adet, son: gunSonu(o.gun), gun: o.gun, veren: o.veren, not: (o.not || '').slice(0, 200), durum: 'bekliyor', t: Date.now() };
   d.odev.push(v); if (d.odev.length > 200) d.odev.splice(0, d.odev.length - 200);
@@ -184,7 +201,7 @@ function kokeIn(d, id, iz = new Set()) {
 const asama = (k) => (!k.ders ? 'ders' : k.m < 0.6 ? 'alistirma' : 'kazanim');
 function siradakiKonu(d, haric = []) {
   const son = d.gecmis.length ? d.gecmis[d.gecmis.length - 1] : null;
-  const l = Object.values(konular).filter((k) => { const x = bak(d, k.id); return x.n > 0 && !x.kazanildi && okulda(d, k.id) && !haric.includes(k.id); })
+  const l = Object.values(konular).filter((k) => { const x = bak(d, k.id); return x.n > 0 && !x.kazanildi && uygun(d, k.id) && okulda(d, k.id) && !haric.includes(k.id); })
     .map((k) => ({ id: k.id, p: bak(d, k.id).m + (son && son.ders === k.ders && son.gun !== gunAdi() ? 0.2 : 0) - (Date.now() - bak(d, k.id).son < 2 * GUN && bak(d, k.id).ders ? 0.25 : 0) }))
     .sort((a, b) => a.p - b.p);
   if (!l.length) return null;
@@ -197,13 +214,13 @@ function bugun(d) {
   const tekrar = tekrarKonulari(d).slice(0, 3);
   const ilk = siradakiKonu(d);
   const ikinci = ilk && siradakiKonu(d, [ilk.konu, ...Object.keys(konular).filter((x) => konular[x].ders === konular[ilk.konu].ders)]);
-  const tespit = dersler.filter((x) => !d.tespit[x.id]).map((x) => x.id);
+  const tespit = dersleri(d).filter((x) => !tespitVar(d, x.id)).map((x) => x.id);
   const b = gunAdi(), bg = d.gecmis.filter((g) => g.gun === b);
   return { odev, tekrar, konu: [ilk, ikinci].filter(Boolean), tespit, bugun: { soru: bg.reduce((a, g) => a + g.toplam, 0), dk: Math.round(bg.reduce((a, g) => a + g.sn, 0) / 60) } };
 }
 function harita(d) {
-  return dersler.map((x) => ({
-    id: x.id, ad: x.ad, tespit: !!d.tespit[x.id],
+  return dersleri(d).map((x) => ({
+    id: x.id, ad: x.ad, tespit: tespitVar(d, x.id),
     birimler: x.birimler.map((b) => ({ ad: b.ad, konular: b.konu.map((id) => { const k = bak(d, id); return { id, ad: konular[id].ad, m: k.n ? Math.round(k.m * 100) : null, seviye: seviye(k), okul: okulda(d, id), n: k.n, dogru: k.dogru, neden: k.neden, tekrar: k.tekrar ? k.tekrar.t : null }; }) }))
   }));
 }
@@ -216,9 +233,9 @@ function rapor(d) {
   const yanilgi = Object.values(d.yanilgi).filter((y) => konular[y.konu]).sort((a, b) => b.n - a.n || b.son - a.son).slice(0, 8).map((y) => ({ y: y.y, n: y.n, konu: konular[y.konu].ad, ders: konular[y.konu].dersAd }));
   return {
     gunler, eksik, yanilgi, harita: h,
-    ozet: { soru: hafta.reduce((a, x) => a + x.toplam, 0), dogru: hafta.reduce((a, x) => a + x.dogru, 0), dk: Math.round(hafta.reduce((a, x) => a + x.sn, 0) / 60), kazanilan: tum.filter((k) => k.seviye === 'kazanildi').length, bakilan: tum.filter((k) => k.n > 0).length, toplam: tum.filter((k) => k.okul).length },
+    ozet: { soru: hafta.reduce((a, x) => a + x.toplam, 0), dogru: hafta.reduce((a, x) => a + x.dogru, 0), dk: Math.round(hafta.reduce((a, x) => a + x.sn, 0) / 60), kazanilan: Object.entries(d.konu).filter(([id, k]) => konular[id] && k.kazanildi).length, bakilan: tum.filter((k) => k.n > 0).length, toplam: tum.filter((k) => k.okul).length },
     dersler: h.map((x) => { const l = x.birimler.flatMap((b) => b.konular).filter((k) => k.okul); return { id: x.id, ad: x.ad, tespit: x.tespit, kazanildi: l.filter((k) => k.seviye === 'kazanildi').length, gelisiyor: l.filter((k) => k.seviye === 'gelisiyor').length, eksik: l.filter((k) => k.seviye === 'eksik').length, bilinmiyor: l.filter((k) => k.seviye === 'bilinmiyor').length }; }),
     gecmis: d.gecmis.slice(-25).reverse().map((g) => ({ ...g, turAd: TUR[g.tur], konular: g.konular.map((id) => konular[id] && konular[id].ad).filter(Boolean), detay: !!d.test[g.id] }))
   };
 }
-module.exports = { kd, bak, seviye, okulda, testBaslat, cevapla, bugun, harita, rapor, odevVer, asama, aninda, tazeSayisi, gunAdi, TUR, GUN, kimlik, soruSec, yAnahtar };
+module.exports = { sinifi, sinifDegistir, tespitAdi, kd, bak, seviye, okulda, testBaslat, cevapla, bugun, harita, rapor, odevVer, asama, aninda, tazeSayisi, gunAdi, TUR, GUN, kimlik, soruSec, yAnahtar };

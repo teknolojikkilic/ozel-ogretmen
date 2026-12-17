@@ -55,10 +55,12 @@ async function basla() {
   if (ben.rol === 'ogrenci') await yedekKontrol();
   yonlendir();
 }
+const sinifSec = (l, secili) => `<fieldset class="alan"><legend>Kaçıncı sınıfa gidiyor?</legend><div class="secici uc">${l.map((s) => `<label><input type="radio" name="sinif" value="${s}" required${s === secili ? ' checked' : ''}><span>${s}. sınıf</span></label>`).join('')}</div><small>Konular, sorular ve anlatım dili buna göre seçilir. Sonra Ayarlar’dan değiştirebilirsiniz.</small></fieldset>`;
 function kurulum() {
   uyg.innerHTML = `<div class="giris"><div class="ust"><h1>Özel Öğretmen</h1><p>Bu ilk kurulum, bunu veli yapmalı. Bir dakika sürer.</p></div>
   <form autocomplete="off">
     <label class="alan"><span>Öğrencinin adı ya da takma adı</span><input name="ad" maxlength="24" required><small>Soyadı yazmayın. Bu ad yapay zekâya gönderilmez.</small></label>
+    ${sinifSec(ben.siniflar)}
     <label class="alan"><span>Öğrencinin giriş kodu</span><input name="kod" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required autocomplete="off"><small>4-8 rakam. Çocuğunuz bununla girecek.</small></label>
     <label class="alan"><span>Veli şifresi</span><input name="sifre" type="password" minlength="8" required autocomplete="new-password"><small>En az 8 karakter. Çocuğunuzun kodundan farklı olsun.</small></label>
     <p class="kucuk soluk">Öğretmen bir yapay zekâdır ve bazen yanılabilir. Çocuğunuzun onunla yazışmalarını veli panelinden görebilirsiniz.</p>
@@ -109,7 +111,7 @@ async function testAc(t) { const r = await api('test', t); git(`#/test/${r.id}`)
 /* ---------- dersler ve konu ---------- */
 async function dersListesi() {
   const { dersler } = await api('harita');
-  ekran(`<h1>Dersler</h1><section><ul class="liste">${dersler.map((d) => { const l = d.birimler.flatMap((b) => b.konular).filter((k) => k.okul), k = l.filter((x) => x.seviye === 'kazanildi').length; return `<li><a class="sira" href="#/ders/${d.id}"><span class="ad"><b>${d.ad}</b><span class="soluk kucuk">${d.tespit ? `Okulda işlenen ${l.length} konudan ${k} tanesini kazandın` : 'Seviye tespiti yapılmadı'}</span></span></a></li>`; }).join('')}</ul></section>`);
+  ekran(`<div class="ust"><h1>Dersler</h1><p class="soluk">${ben.sinif}. sınıf konuları</p></div><section><ul class="liste">${dersler.map((d) => { const l = d.birimler.flatMap((b) => b.konular).filter((k) => k.okul), k = l.filter((x) => x.seviye === 'kazanildi').length; return `<li><a class="sira" href="#/ders/${d.id}"><span class="ad"><b>${d.ad}</b><span class="soluk kucuk">${d.tespit ? `Okulda işlenen ${l.length} konudan ${k} tanesini kazandın` : 'Seviye tespiti yapılmadı'}</span></span></a></li>`; }).join('')}</ul></section>`);
 }
 async function ders(id) {
   const d = (await api('harita')).dersler.find((x) => x.id === id); if (!d) return git('#/dersler');
@@ -137,7 +139,7 @@ async function konu(id) {
   ${k.ornek.map((x) => `<section class="ornek"><h2>Birlikte çözelim</h2><p>${yaz(x.s)}</p><ol>${x.c.map((c, i) => `<li${i ? ' hidden' : ''}><span>${yaz(c)}</span></li>`).join('')}</ol>${x.c.length > 1 ? '<button class="baglanti" data-adim>Sonraki adımı göster</button>' : ''}</section>`).join('')}
   ${k.yanilgi.length ? `<section><h2>${o ? 'Dikkat edeceğin yerler' : 'Testlerde görülen hatalar'}</h2><ul class="liste">${k.yanilgi.map((y) => `<li><div class="sira">${esc(o ? sen(y) : y)}</div></li>`).join('')}</ul></section>` : ''}
   <section id="baska"></section>
-  ${o ? `<section><h2>Anladıysan devam</h2><ol class="adimlar"><li><span class="ad"><b>Alıştırma</b><br><span class="soluk kucuk">6 soru, her cevabın açıklaması hemen gelir</span></span><button class="dugme${k.durum.asama === 'kazanim' ? ' ikinci' : ''}" data-t="alistirma">Alıştırma yap</button></li>
+  ${o ? `<section><h2>Anladıysan devam</h2><ol class="adimlar"><li><span class="ad"><b>Alıştırma</b><br><span class="soluk kucuk">Birkaç soru, her cevabın açıklaması hemen gelir</span></span><button class="dugme${k.durum.asama === 'kazanim' ? ' ikinci' : ''}" data-t="alistirma">Alıştırma yap</button></li>
   <li><span class="ad"><b>Kazanım testi</b><br><span class="soluk kucuk">5 soru, 4 doğru yapınca konu kazanılır</span></span><button class="dugme${k.durum.asama === 'kazanim' ? '' : ' ikinci'}" data-t="kazanim">Teste gir</button></li></ol>
   <div class="dugmeler"><a class="baglanti" href="#/sor?konu=${k.id}">Bu konuyu öğretmene sor</a></div></section>` : ''}`);
   $$('[data-adim]').forEach((b) => { b.onclick = () => { const l = $$('li[hidden]', b.parentElement); if (l[0]) l[0].hidden = false; if (l.length <= 1) b.remove(); }; });
@@ -159,7 +161,7 @@ function soru(t, izler = []) {
   function ekranSoru() {
     ekran(`<div class="ust"><button class="geri" data-g="#/bugun">Ara ver</button><p class="soluk">${t.turAd}${t.dersAd ? `, ${t.dersAd}` : ''}: ${no + 1}. soru, toplam ${t.toplam}</p>
     <div class="ilerle" aria-hidden="true">${Array.from({ length: t.toplam }, (_, i) => `<i class="${i < no ? (izler[i] === true ? 'e' : izler[i] === false ? 'h' : 'y') : i === no ? 's' : ''}"></i>`).join('')}</div></div>
-    <section><h1 class="soru" style="font:400 1.1875rem/1.7 var(--metin);text-wrap:wrap">${yaz(q.s)}</h1>${q.sekil ? `${q.sekil}<p class="kucuk soluk">Şekil ölçekli değildir.</p>` : ''}</section>
+    <section><h1 class="soru" style="font:400 1.1875rem/1.7 var(--metin);text-wrap:wrap">${yaz(q.s)}</h1>${q.sekil ? q.sekil + (q.sekil.includes('sekil-izgara') ? '' : '<p class="kucuk soluk">Şekil ölçekli değildir.</p>') : ''}</section>
     <section><div class="siklar" role="radiogroup" aria-label="Seçenekler">${q.sik.map((x, i) => `<button class="sik" role="radio" aria-checked="false" data-s="${i}"><b>${'ABCD'[i]}</b><span>${yaz(x)}</span></button>`).join('')}</div>
     <div id="alt" class="dugmeler"><button class="dugme" id="ver" disabled>Cevabı ver</button><button class="dugme ikinci" id="bilmem">Bilmiyorum</button>${t.tur === 'tespit' ? '<button class="baglanti" id="gorme">Bunu okulda görmedik</button>' : ''}</div></section>
     <section><button class="baglanti" id="kar">Karalama kâğıdı aç</button><div id="kagit"></div></section>`);
@@ -269,7 +271,7 @@ async function ozet() {
 }
 async function veliKonular() {
   const { dersler } = await api('harita');
-  ekran(`<div class="ust"><h1>Konular</h1><p>İşaretli konular okulda işlenmiş sayılır; öğretmen plan yaparken yalnızca onlara bakar. Okul ilerledikçe kendiliğinden işaretlenir, farklıysa buradan düzeltin.</p>${anahtar}</div>
+  ekran(`<div class="ust"><h1>${ben.sinif}. sınıf konuları</h1><p>İşaretli konular okulda işlenmiş sayılır; öğretmen plan yaparken yalnızca onlara bakar. Okul ilerledikçe kendiliğinden işaretlenir, farklıysa buradan düzeltin.</p>${anahtar}</div>
   ${dersler.map((d) => `<section><h2>${d.ad}</h2><ul class="liste">${d.birimler.flatMap((b) => b.konular).map((k) => `<li><div class="sira"><label class="secim ad" style="display:flex;padding:0"><input type="checkbox" data-k="${k.id}"${k.okul ? ' checked' : ''} aria-label="${esc(k.ad)} okulda işlendi"><span><a href="#/konu/${k.id}">${esc(k.ad)}</a><br>${durumYazi(k.seviye)}</span></label>${kareler(k)}</div></li>`).join('')}</ul></section>`).join('')}`);
   $$('[data-k]').forEach((i) => { i.onchange = async () => { try { await api('okulda', { konular: { [i.dataset.k]: i.checked } }); bildir('Kaydedildi'); } catch (e) { i.checked = !i.checked; bildir(e.message); } }; });
 }
@@ -290,13 +292,14 @@ async function veliSohbet() {
 }
 async function ayar() {
   ekran(`<h1>Ayarlar</h1><section><h2>Giriş bilgileri</h2><form id="a"><label class="alan"><span>Öğrencinin adı</span><input name="ad" maxlength="24" value="${esc(ben.ad)}"></label>
+  ${sinifSec(ben.siniflar, ben.sinif).replace('Sonra Ayarlar’dan değiştirebilirsiniz.', 'Değiştirirseniz şimdiye kadarki ilerlemesi silinmez.')}
   <label class="alan"><span>Yeni öğrenci kodu</span><input name="kod" inputmode="numeric" maxlength="8" autocomplete="off"><small>Değiştirmeyecekseniz boş bırakın.</small></label><label class="alan"><span>Yeni veli şifresi</span><input name="sifre" type="password" autocomplete="new-password"><small>Değiştirmeyecekseniz boş bırakın.</small></label><p class="hata" role="alert"></p><button class="dugme">Kaydet</button></form></section>
   <section><h2>Nasıl karar veriyor?</h2><p>Bir konu, kazanım testinde 5 sorudan 4’ü doğru yapılınca ya da seviye tespitinde orta ve zor soru birlikte çözülünce "kazanıldı" sayılır. Sonra 3, 7, 21 ve 45 gün arayla tekrar sorulur; unutulduysa konu yeniden açılır.</p>
   <p>Yapay zekâya çocuğunuzun adı gönderilmez; telefon, e-posta ve kimlik numarası gibi bilgiler yazılırsa silinip öyle gönderilir. Yapay zekânın yazdığı sorular, ikinci bir kontrolde aynı cevap çıkmazsa hiç gösterilmez. Çocuğunuz kendisinin tehlikede olduğunu yazarsa ona hep aynı, önceden yazılmış destek mesajı (112 ve ALO 183) gösterilir.</p></section>
   <section><button class="dugme ikinci" id="cik">Çıkış yap</button></section>
   <section><h2>Her şeyi sil</h2><p>Bütün ilerleme, ödev, sohbet ve giriş bilgileri kalıcı olarak silinir. Geri alınamaz.</p><form id="s"><label class="alan"><span>Veli şifresi</span><input name="sifre" type="password" autocomplete="current-password" required></label><p class="hata" role="alert"></p><button class="dugme tehlike">Bütün kayıtları sil</button></form></section>`);
   const a = $('#a'), s = $('#s');
-  isle(a, async () => { const v = Object.fromEntries(new FormData(a)); const r = await api('ayar', v); ben.ad = r.ad; $('.hata', a).textContent = ''; a.kod.value = a.sifre.value = ''; bildir('Kaydedildi'); });
+  isle(a, async () => { const v = Object.fromEntries(new FormData(a)); const r = await api('ayar', v); ben.ad = r.ad; ben.sinif = r.sinif; $('.hata', a).textContent = ''; a.kod.value = a.sifre.value = ''; bildir('Kaydedildi'); });
   isle(s, async () => { if (!confirm('Bütün kayıtlar kalıcı olarak silinecek. Emin misiniz?')) return; await api('sifirla', { sifre: s.sifre.value }); try { localStorage.removeItem('yedek'); } catch {} history.replaceState(null, '', '#/'); await basla(); });
   isle($('#cik'), cikis);
 }

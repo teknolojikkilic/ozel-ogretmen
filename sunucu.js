@@ -4,7 +4,7 @@ const path = require('path');
 const depo = require('./depo');
 const motor = require('./motor');
 const yapay = require('./yapay');
-const { dersler, konular } = require('./icerik');
+const { dersler, konular, siniflar } = require('./icerik');
 
 const uyg = express();
 const CANLI = process.env.NODE_ENV === 'production' || !!process.env.RENDER;
@@ -54,11 +54,13 @@ const ogrKod = (s) => { if (!/^\d{4,8}$/.test(String(s || ''))) red('Öğrenci k
 const veliKod = (s) => { if (String(s || '').length < 8 || String(s).length > 100) red('Veli şifresi en az 8 karakter olmalı.'); return String(s); };
 const adi = (s) => { const a = String(s || '').trim().replace(/\s+/g, ' '); if (!a || a.length > 24) red('Bir ad ya da takma ad yazın (en fazla 24 harf).'); return a; };
 
-uyg.get('/api/ben', (q, r) => r.json({ kurulu: !!depo.d.ayar, rol: depo.d.ayar ? rolu(q) : null, ad: depo.d.ayar && rolu(q) ? depo.d.ayar.ad : null, yapay: yapay.acik(), kalici: depo.kalici, bos: !depo.d.gecmis.length }));
+const sinifNo = (s) => { const n = +s; if (!siniflar[n]) red('Önce öğrencinin kaçıncı sınıfta olduğunu seçin.'); return n; };
+
+uyg.get('/api/ben', (q, r) => r.json({ sinif: depo.d.ayar && rolu(q) ? motor.sinifi(depo.d) : null, siniflar: Object.keys(siniflar).map(Number), kurulu: !!depo.d.ayar, rol: depo.d.ayar ? rolu(q) : null, ad: depo.d.ayar && rolu(q) ? depo.d.ayar.ad : null, yapay: yapay.acik(), kalici: depo.kalici, bos: !depo.d.gecmis.length }));
 uyg.post('/api/kurulum', sar(async (q, r) => {
   if (depo.d.ayar) return r.status(409).json({ hata: 'Site zaten kurulmuş. Giriş yapın.' });
-  const { ad, kod, sifre } = q.body || {};
-  const ayar = { ad: adi(ad), ogrenci: sifrele(ogrKod(kod)), veli: sifrele(veliKod(sifre)), t: Date.now() };
+  const { ad, sinif, kod, sifre } = q.body || {};
+  const ayar = { ad: adi(ad), sinif: sinifNo(sinif), ogrenci: sifrele(ogrKod(kod)), veli: sifrele(veliKod(sifre)), t: Date.now() };
   depo.d.ayar = ayar; oturumAc(r, 'veli'); await depo.simdi(); r.json({ tamam: true });
 }));
 uyg.post('/api/giris', sar(async (q, r) => {
@@ -76,7 +78,7 @@ const kisa = (id) => ({ id, ad: konular[id].ad, ders: konular[id].ders, dersAd: 
 const odevGorunum = (o) => ({ id: o.id, konular: o.konular.filter((x) => konular[x]).map(kisa), adet: o.adet, son: o.son, veren: o.veren, not: o.not, durum: o.durum, sonuc: o.sonuc || null, test: depo.d.test[o.test] ? o.test : null, gecikti: o.durum === 'bekliyor' && o.son < Date.now() });
 uyg.get('/api/bugun', ikisi, (q, r) => {
   const b = motor.bugun(depo.d);
-  const yarim = Object.values(depo.d.test).filter((t) => !t.bitti).sort((a, b2) => b2.bas - a.bas).slice(0, 3).map((t) => ({ id: t.id, tur: t.tur, turAd: motor.TUR[t.tur], ders: t.ders, konu: t.konu ? kisa(t.konu) : null, odev: t.odev, yapilan: t.cevap.length, toplam: t.plan.length }));
+  const yarim = Object.values(depo.d.test).filter((t) => !t.bitti && (t.tur !== 'tespit' || (t.sinif || 6) === motor.sinifi(depo.d))).sort((a, b2) => b2.bas - a.bas).slice(0, 3).map((t) => ({ id: t.id, tur: t.tur, turAd: motor.TUR[t.tur], ders: t.ders, konu: t.konu ? kisa(t.konu) : null, odev: t.odev, yapilan: t.cevap.length, toplam: t.plan.length }));
   r.json({ odev: b.odev.map(odevGorunum), tekrar: b.tekrar.map(kisa), konu: b.konu.map((x) => ({ ...x, ...kisa(x.konu) })), tespit: b.tespit.map((id) => { const d = dersler.find((x) => x.id === id); return { id, ad: d.ad }; }), bugun: b.bugun, yarim });
 });
 uyg.get('/api/harita', ikisi, (q, r) => r.json({ dersler: motor.harita(depo.d) }));
@@ -88,7 +90,7 @@ uyg.post('/api/okulda', ikisi, sar(async (q, r) => {
 uyg.get('/api/konu/:id', ikisi, sar(async (q, r) => {
   const k = Object.hasOwn(konular, q.params.id) && konular[q.params.id]; if (!k) red('Konu bulunamadı');
   const s = motor.bak(depo.d, k.id);
-  r.json({ id: k.id, ad: k.ad, ders: k.ders, dersAd: k.dersAd, birim: k.birim, kazanim: k.kazanim, kural: k.kural, anlatim: k.anlatim, ornek: k.ornek, baska: k.baska, ek: depo.d.anlatim[k.id] || null,
+  r.json({ id: k.id, ad: k.ad, ders: k.ders, dersAd: k.dersAd, kazanim: k.kazanim, kural: k.kural, anlatim: k.anlatim, ornek: k.ornek, baska: k.baska, ek: depo.d.anlatim[k.id] || null,
     durum: { m: s.n ? Math.round(s.m * 100) : null, seviye: motor.seviye(s), asama: motor.asama(s), ders: s.ders, neden: s.neden, deneme: s.deneme || 0, okul: motor.okulda(depo.d, k.id) },
     on: k.on.map((o) => ({ ...kisa(o), seviye: motor.seviye(motor.bak(depo.d, o)) })), yanilgi: Object.values(depo.d.yanilgi).filter((y) => y.konu === k.id).map((y) => y.y) });
 }));
@@ -113,7 +115,10 @@ uyg.post('/api/test', ogr, sar(async (q, r) => {
   if ((tur === 'alistirma' || tur === 'kazanim') && !Object.hasOwn(konular, konu)) red('Konu bulunamadı');
   const t = motor.testBaslat(depo.d, tur, { ders: tur === 'tespit' ? ders : null, konu: tur === 'alistirma' || tur === 'kazanim' ? konu : null, odev: tur === 'odev' ? odev : null });
   depo.kaydet(); r.json(testGorunum(t));
+  // Alıştırma çözülürken kazanım testi için yeni soru hazırlanır.
+  if (tur === 'alistirma' && !t.cevap.length && motor.tazeSayisi(depo.d, konu) - t.plan.length < 5) yeniSoru([konu]);
 }));
+async function yeniSoru(l) { if (yapay.acik()) for (const k of l) if (await yapay.soruUret(depo.d, k)) depo.kaydet(); }
 uyg.get('/api/test/:id', ikisi, sar(async (q, r) => { const t = Object.hasOwn(depo.d.test, q.params.id) && depo.d.test[q.params.id]; if (!t) red('Bu test bulunamadı'); if (q.rol === 'veli' && !t.bitti) red('Bu test henüz bitmedi'); r.json(testGorunum(t)); }));
 uyg.post('/api/test/:id/cevap', ogr, sar(async (q, r) => {
   const t = Object.hasOwn(depo.d.test, q.params.id) && depo.d.test[q.params.id]; if (!t) red('Bu test bulunamadı');
@@ -124,7 +129,7 @@ uyg.post('/api/test/:id/cevap', ogr, sar(async (q, r) => {
   if (c.bitti) {
     await depo.simdi();
     // Yazılı sorusu azalan konuya arka planda yeni soru hazırla
-    if (yapay.acik()) (async () => { for (const k of t.sonuc.konular) if (motor.tazeSayisi(depo.d, k.konu) < 5) { if (await yapay.soruUret(depo.d, k.konu)) depo.kaydet(); } })();
+    yeniSoru(t.sonuc.konular.map((k) => k.konu).filter((k) => motor.tazeSayisi(depo.d, k) < 5));
   } else depo.kaydet();
   r.json({ geri: c.geri, test: testGorunum(t) });
 }));
@@ -170,11 +175,12 @@ uyg.delete('/api/odev/:id', veli, sar(async (q, r) => {
   depo.d.odev = depo.d.odev.filter((o) => o.id !== q.params.id); await depo.simdi(); r.json({ tamam: true });
 }));
 uyg.post('/api/ayar', veli, sar(async (q, r) => {
-  const { ad, kod, sifre } = q.body || {}, a = { ...depo.d.ayar };
+  const { ad, sinif, kod, sifre } = q.body || {}, a = { ...depo.d.ayar }, yeniSinif = sinif ? sinifNo(sinif) : null;
   if (ad) a.ad = adi(ad);
   if (kod) { a.ogrenci = sifrele(ogrKod(kod)); depo.d.oturum = depo.d.oturum.filter((o) => o.rol !== 'ogrenci'); }
   if (sifre) { a.veli = sifrele(veliKod(sifre)); const c = sha(cerez(q)); depo.d.oturum = depo.d.oturum.filter((o) => o.rol !== 'veli' || o.h === c); }
-  depo.d.ayar = a; await depo.simdi(); r.json({ tamam: true, ad: a.ad });
+  depo.d.ayar = a; if (yeniSinif && yeniSinif !== motor.sinifi(depo.d)) motor.sinifDegistir(depo.d, yeniSinif);
+  await depo.simdi(); r.json({ tamam: true, ad: a.ad, sinif: motor.sinifi(depo.d) });
 }));
 uyg.post('/api/sifirla', veli, sar(async (q, r) => {
   if (cokDenedi(q)) return r.status(429).json({ hata: 'Çok fazla yanlış deneme oldu. 15 dakika sonra tekrar deneyin.' });
@@ -189,7 +195,7 @@ uyg.post('/api/yedek', ogr, sar(async (q, r) => {
   if (depo.d.gecmis.length) return r.json({ tamam: false });
   const b = q.body || {}, say = (x, e = 0) => (Number.isFinite(x) ? x : e), m = (x, n = 200) => (typeof x === 'string' ? x.slice(0, n) : null), o = (x) => (x && typeof x === 'object' ? x : {});
   for (const [id, k] of Object.entries(o(b.konu))) if (Object.hasOwn(konular, id) && k) Object.assign(motor.kd(depo.d, id), { m: Math.max(0, Math.min(1, say(k.m))), n: say(k.n), dogru: say(k.dogru), kazanildi: !!k.kazanildi, okul: typeof k.okul === 'boolean' ? k.okul : null, ders: !!k.ders, son: say(k.son), deneme: say(k.deneme), neden: m(k.neden), tekrar: k.tekrar ? { t: say(k.tekrar.t), adim: Math.max(0, Math.min(3, Math.round(say(k.tekrar.adim)))) } : null, gorulen: Array.isArray(k.gorulen) ? k.gorulen.filter((x) => typeof x === 'string').map((x) => x.slice(0, 8)).slice(-80) : [] });
-  for (const x of dersler) if (o(b.tespit)[x.id]) depo.d.tespit[x.id] = { t: say(b.tespit[x.id].t) };
+  for (const s of Object.keys(siniflar)) for (const x of dersler) { const a = motor.tespitAdi(+s, x.id); if (o(b.tespit)[a]) depo.d.tespit[a] = { t: say(b.tespit[a].t) }; }
   Object.values(o(b.yanilgi)).slice(0, 200).forEach((y) => { if (y && Object.hasOwn(konular, y.konu) && m(y.y)) depo.d.yanilgi[motor.yAnahtar(y.konu, m(y.y))] = { konu: y.konu, y: m(y.y), n: say(y.n, 1), temiz: say(y.temiz), son: say(y.son) }; });
   (Array.isArray(b.gecmis) ? b.gecmis.slice(-1500) : []).forEach((g) => { if (g && motor.TUR[g.tur] && dersler.some((x) => x.id === g.ders)) depo.d.gecmis.push({ t: say(g.t), gun: m(g.gun, 10) || motor.gunAdi(say(g.t)), tur: g.tur, id: m(g.id, 20), ders: g.ders, konular: (Array.isArray(g.konular) ? g.konular : []).filter((x) => Object.hasOwn(konular, x)), dogru: say(g.dogru), toplam: say(g.toplam), sn: say(g.sn), gecti: g.gecti === true ? true : g.gecti === false ? false : null }); });
   (Array.isArray(b.odev) ? b.odev.slice(-200) : []).forEach((v) => { const l = v && Array.isArray(v.konular) ? v.konular.filter((x) => Object.hasOwn(konular, x)).slice(0, 5) : []; if (l.length && !depo.d.odev.some((x) => x.id === v.id)) depo.d.odev.push({ id: /^[a-f0-9]{12}$/.test(v.id) ? v.id : motor.kimlik(), konular: l, adet: Math.max(4, Math.min(20, Math.round(say(v.adet, 8)))), son: say(v.son), gun: m(v.gun, 10), veren: v.veren === 'veli' ? 'veli' : 'ogretmen', not: m(v.not) || '', durum: v.durum === 'bitti' ? 'bitti' : 'bekliyor', t: say(v.t), sonuc: v.sonuc ? { dogru: say(v.sonuc.dogru), toplam: say(v.sonuc.toplam) } : undefined }); });

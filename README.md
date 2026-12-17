@@ -1,16 +1,17 @@
 # Özel Öğretmen
 
-6. sınıf öğrencisi için, eksiklerini bulup ona göre çalıştıran özel öğretmen sitesi.
+5, 6 ve 7. sınıf öğrencisi için, eksiklerini bulup ona göre çalıştıran özel öğretmen sitesi.
 
 ## Ne yapar?
 
 1. **Seviye tespiti:** Okulda işlenen konulardan sorar. Cevaba göre bir sonraki soru zorlaşır ya da kolaylaşır.
 2. **Eksik analizi:** Matematikte yanlış şıklar gerçek öğrenci hatalarından üretilir. Böylece yalnız "yanlış" değil, "paydaları da topluyor" gibi sebep de görünür.
-3. **Konu anlatımı:** 58 konu, kural, adım adım örnek ve ikinci bir anlatım yolu.
+3. **Konu anlatımı:** Üç sınıf için 140'tan fazla konu; kural, adım adım örnek ve ikinci bir anlatım yolu.
 4. **Alıştırma, kazanım testi, ödev:** 5 soruda 4 doğru yapınca konu kazanılır. Yapamazsa konu yeniden anlatılır ve ödev verilir.
 5. **Tekrar:** Kazanılan konu 3, 7, 21 ve 45 gün sonra yeniden sorulur.
 6. **Öğretmene sor:** Yapay zekâ cevabı hemen vermez, ipucuyla ilerletir.
-7. **Veli paneli:** Eksikler, sık yapılan hatalar, testler, ödev verme, yapay zekâ yazışmaları.
+7. **Sınıf seçimi:** Kurulumda sorulur, Ayarlar'dan değiştirilir; ilerleme silinmez.
+8. **Veli paneli:** Eksikler, sık yapılan hatalar, testler, ödev verme, yapay zekâ yazışmaları.
 
 Dersler: Matematik, Fen Bilimleri, Türkçe, Sosyal Bilgiler, İngilizce. Konu sırası 2026-2027 Türkiye Yüzyılı Maarif Modeli programına göredir.
 
@@ -35,7 +36,7 @@ npm test       # soruları ve öğretmen mantığını dener
 
 ## Dosyalar
 
-- `icerik/`: ders notları, sorular, matematik soru üreteçleri, geometri çizimleri
+- `icerik/`: `index.js` sınıf planlarını birleştirir; `matematik/fen/turkce/sosyal/ingilizce.js` 6. sınıf, `sinif5*.js` ve `sinif7*.js` öbür sınıflar. Ders notları, sorular, matematik soru üreteçleri, geometri çizimleri
 - `motor.js`: seviye tespiti, soru seçimi, eksik analizi, kazanım, tekrar planı
 - `yapay.js`: yapay zekâ bağlantısı ve çocuk güvenliği kuralları
 - `sunucu.js`, `depo.js`: API, giriş, kayıt

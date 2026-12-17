@@ -52,9 +52,9 @@ h3{font:700 1.0625rem/1.4 var(--metin)}
 .dugmeler{display:flex;flex-wrap:wrap;gap:.625rem}
 .genis{width:100%}
 .baglanti{background:none;border:0;padding:.375rem 0;color:var(--mavi);text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:2.75rem;text-align:left}
-label.alan{display:grid;gap:.375rem}
-label.alan span{font-weight:700}
-label.alan small{color:var(--soluk);font-size:.9375rem;line-height:1.45}
+.alan{display:grid;gap:.375rem}
+label.alan>span,.alan legend{font-weight:700}
+.alan small{color:var(--soluk);font-size:.9375rem;line-height:1.45}
 input:not([type=checkbox]),select,textarea{width:100%;min-height:3rem;padding:.625rem .875rem;background:var(--koyu);border:2px solid var(--cizgi);border-radius:8px}
 textarea{resize:vertical;line-height:1.5}
 input[type=checkbox]{width:1.5rem;height:1.5rem;flex:none;accent-color:var(--sari);margin:.125rem 0 0}
@@ -67,6 +67,14 @@ form{display:grid;gap:1.125rem}
 .secici{display:grid;grid-template-columns:1fr 1fr;border:2px solid var(--cizgi);border-radius:8px;overflow:hidden}
 .secici button{background:none;border:0;min-height:3rem;cursor:pointer;color:var(--soluk)}
 .secici button[aria-pressed=true]{background:var(--tahta2);color:var(--tebesir);font-weight:700}
+.secici.uc{grid-template-columns:repeat(3,1fr)}
+.secici label{position:relative;display:grid;place-items:center;min-height:3rem;cursor:pointer;color:var(--soluk)}
+.secici label+label{border-left:2px solid var(--cizgi)}
+.secici input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
+.secici label:has(:checked){background:var(--tahta2);color:var(--tebesir);font-weight:700}
+.secici label:has(:focus-visible){outline:3px solid var(--sari);outline-offset:-3px}
+fieldset.alan{border:0;margin:0;padding:0;min-width:0}
+.alan legend{padding:0;margin-bottom:.375rem}
 
 /* kareler: başarı göstergesi */
 .kareler{display:inline-grid;grid-template-columns:repeat(10,1fr);width:8.125rem;border:1px solid var(--cizgi);flex:none;align-self:center}
@@ -128,6 +136,8 @@ u{text-decoration-thickness:2px;text-underline-offset:4px;text-decoration-color:
 .sekil-yay{stroke:var(--sari);stroke-width:6;fill:none}
 .sekil-yazi{fill:var(--tebesir);font:700 14px var(--metin)}.sekil-yazi.vurgu{fill:var(--sari)}
 .sekil-nokta{fill:var(--tebesir)}
+.sekil-izgara{stroke:var(--cizgi);stroke-width:1}
+.sekil-sutun{fill:var(--mavi)}
 .siklar{display:grid;gap:.625rem}
 .sik{display:grid;grid-template-columns:2rem 1fr;align-items:center;gap:.5rem;min-height:3.375rem;padding:.625rem .875rem;border:2px solid var(--cizgi);border-radius:8px;background:none;text-align:left;cursor:pointer;font-size:1.0625rem;overflow-wrap:anywhere}
 .sik>b{color:var(--soluk)}

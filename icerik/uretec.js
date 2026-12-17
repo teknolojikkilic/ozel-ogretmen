@@ -31,4 +31,10 @@ function soru(z, s, d, y, a, ek = {}) {
   if (yanlis.length < 3) return null; // çağıran yeniden dener
   return { z, s, sik: [{ t: String(d), y: null }, ...yanlis], a, sekil: ek.sekil || null };
 }
-module.exports = { tam, sec, karistir, obeb, okek, asalMi, bolenler, carpanlar, ondalik, kesir, ham, us, usluYaz, soru };
+// Büyük sayıyı üçerli ayırarak yazar: 1 234 567. Eksi işareti için gerçek eksi karakteri kullanılır.
+const bin = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const ts = (n) => (n < 0 ? '−' + -n : String(n));
+const tp = (n) => (n < 0 ? `(−${-n})` : String(n));
+// Konu yazarken kısa yazım: K(ad, kazanım, kural, [[başlık, metin]...], [örnek soru, adımlar...], başka anlatım, sorular, ekler)
+const K = (ad, kazanim, kural, notlar, ornek, baska, sorular, ek = {}) => ({ ad, on: [], kazanim, kural, anlatim: notlar.map(([b, m]) => ({ b, m })), ornek: [{ s: ornek[0], c: ornek.slice(1) }], baska, sorular: sorular || [], ...ek });
+module.exports = { bin, ts, tp, K, tam, sec, karistir, obeb, okek, asalMi, bolenler, carpanlar, ondalik, kesir, ham, us, usluYaz, soru };
